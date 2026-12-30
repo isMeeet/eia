@@ -214,6 +214,38 @@ On the same local i3-1215U, we temporarily removed redundant Adaptive candidate 
 
 The Adaptive 64-client P=16 median was slightly lower after the experiment, and sample ranges overlapped widely. Independent in-process medians also varied rather than showing a stable gain (Adaptive `ServerState` GET + uncontended mutex: 1,114 ns/op before, 1,292 after). The source experiment was **reverted**; this table documents a negative optimization result, not a shipped speedup. Candidate `HashMap`/`BTreeSet` updates remain a profiling target, and a larger policy-index rewrite or single-lock pipeline dispatch needs separate semantic tests and A/B evidence.
 
+### Post-v0.2.0 LRU slot-index experiment (not retained)
+
+On the local i3-1215U, an experimental slot-backed doubly linked LRU index reused resident slots on hits and removed the common-case `BTreeSet` remove/reinsert. It preserved `(sequence, key)` ordering for equal and out-of-order IDs. Two differential tests against the original `BTreeSet` model passed, as did the existing suite. The 20,000-operation synthetic eviction CSV matched exactly on hits, misses, byte-hit rate, evictions, expirations, and integer assumed cost. Both synthetic Wikimedia fixture replays (hit-rate and TTFB proxy) produced identical summary CSV files. The fixture has seven kept reads and is a format/equivalence smoke test, not policy evidence.
+
+Five release-mode in-process samples per case used 200,000 operations and 128 resident 64-byte values. The figures below are min / median / max ns/op; samples were collected in two sequential blocks, so machine drift is possible.
+
+| Path | Original | Slot-index experiment |
+|---|---:|---:|
+| LRU state GET | 323 / 333 / 387 | 341 / 350 / 383 |
+| GDSF state GET | 348 / 365 / 399 | 440 / 460 / 626 |
+| Adaptive state GET | 932 / 1,009 / 1,086 | 1,241 / 1,458 / 1,624 |
+| Adaptive three-candidate read | 546 / 579 / 613 | 681 / 698 / 764 |
+| LRU state SET | 514 / 522 / 545 | 570 / 577 / 604 |
+| GDSF state SET | 535 / 541 / 558 | 862 / 991 / 1,041 |
+| Adaptive state SET | 1,380 / 1,404 / 1,459 | 1,661 / 1,924 / 2,415 |
+
+The matching `redis-benchmark` probe used five policy-rotated rounds per build, 200,000 requests/sample, one 128-key 64-byte working set, and the same 4 MiB cap. It tested GET with these min / median / max ops/s:
+
+| Clients / pipeline | Policy | Original | Slot-index experiment |
+|---|---|---:|---:|
+| 1 / 16 | LRU | 308,166 / 370,370 / 414,938 | 286,123 / 374,532 / 518,135 |
+| 1 / 16 | GDSF | 297,177 / 404,040 / 445,434 | 181,324 / 421,053 / 453,515 |
+| 1 / 16 | Adaptive | 195,503 / 258,732 / 301,205 | 167,224 / 211,193 / 304,414 |
+| 64 / 1 | LRU | 66,600 / 113,507 / 141,143 | 68,681 / 107,585 / 139,665 |
+| 64 / 1 | GDSF | 73,992 / 103,306 / 143,988 | 54,795 / 95,057 / 152,439 |
+| 64 / 1 | Adaptive | 69,276 / 92,293 / 101,368 | 57,013 / 111,483 / 131,926 |
+| 64 / 16 | LRU | 297,619 / 373,134 / 404,040 | 264,550 / 371,058 / 459,770 |
+| 64 / 16 | GDSF | 281,294 / 346,021 / 408,998 | 230,947 / 354,610 / 393,701 |
+| 64 / 16 | Adaptive | 137,363 / 193,986 / 227,015 | 148,699 / 184,332 / 245,098 |
+
+The Adaptive 64-client P=16 median declined, while wide ranges overlapped; even unchanged GDSF slowed in the sequential in-process blocks. There was **no clear, repeatable speedup**, so the code change and its differential tests were reverted. The result leaves candidate index churn as a plausible cost, not a proven remedy. A follow-up should isolate one candidate's index cost with alternating builds on a stable host before replacing LFU/GDSF structures. Per-command lock, RESP parsing/encoding, and socket work remain separate explanations for the Redis/Valkey throughput gap.
+
 ### Local reply-batching isolation for Run #6 preparation
 
 On Kali Linux 7.2.15, Intel Core i3-1215U (8 logical CPUs), `rustc 1.100.1` and `redis-benchmark 8.0.6`, we compared the same release binary configuration before and after **reply batching only**, with `TCP_NODELAY` enabled in both. Each row used three fresh-server samples of 200,000 requests, the same 4 MiB cap, and `redis-benchmark -t get|set --csv`. The values are min / median / max ops/s; this is a local comparison, not GitHub runner data.
