@@ -809,3 +809,15 @@ async fn stats_reset_preserves_entries_classes_leases_and_topkeys_sorting() {
         "class"
     );
 }
+
+#[tokio::test]
+async fn empty_command_array_errors_and_connection_stays_usable() {
+    let server = start(10, 1000).await;
+    let mut c = Client::connect(server.addr).await;
+    c.raw(b"*0\r\n").await;
+    assert_eq!(
+        c.read().await,
+        Frame::Error("ERR expected nonempty command array".into())
+    );
+    assert_eq!(c.call(&["PING"]).await, Frame::simple("PONG"));
+}
