@@ -4,6 +4,48 @@ use eia::engine::{Cache, CacheConfig, GdsfPolicy, PutOptions};
 use std::time::Duration;
 
 #[test]
+fn cost_classes_reject_empty_names() {
+    let mut classes = CostClasses::new();
+    assert_eq!(classes.set("", 100), Err(CostError::EmptyName));
+    assert!(classes.list().is_empty());
+}
+
+#[test]
+fn cost_classes_report_the_unknown_name() {
+    let classes = CostClasses::new();
+    assert_eq!(
+        classes.get("missing"),
+        Err(CostError::UnknownClass("missing".into()))
+    );
+}
+
+#[test]
+fn cost_classes_replace_an_existing_value() {
+    let mut classes = CostClasses::new();
+    classes.set("sql:lookup", 90).unwrap();
+    classes.set("sql:lookup", 120).unwrap();
+
+    let updated = classes.get("sql:lookup").unwrap();
+    assert_eq!(updated.micro_usd, 120);
+    assert_eq!(classes.list(), [updated]);
+}
+
+#[test]
+fn cost_classes_list_by_name() {
+    let mut classes = CostClasses::new();
+    classes.set("sql", 100).unwrap();
+    classes.set("api", 200).unwrap();
+    classes.set("llm", 900).unwrap();
+
+    let names: Vec<_> = classes
+        .list()
+        .into_iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, ["api", "llm", "sql"]);
+}
+
+#[test]
 fn integer_resolution_precedence_and_telemetry() {
     let mut classes = CostClasses::new();
     classes.set("sql:heavy", 700).unwrap();
