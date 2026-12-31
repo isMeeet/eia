@@ -18,7 +18,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: python3 -m py_compile scripts/bench/tcp_compare.py
+      - run: python3 -c "import glob, py_compile; [py_compile.compile(p, doraise=True) for p in sorted(glob.glob('scripts/bench/*.py'))]"
       - run: python3 -m unittest discover -s scripts/bench -p "test_*.py"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
