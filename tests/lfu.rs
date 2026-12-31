@@ -1,5 +1,6 @@
 use bytes::Bytes;
-use eia::engine::{Cache, CacheConfig, LfuPolicy, PutOptions, entry_size};
+use eia::economics::Cost;
+use eia::engine::{Cache, CacheConfig, Entry, EvictionPolicy, LfuPolicy, PutOptions, entry_size};
 use std::time::Instant;
 
 const FIRST: &[u8] = b"first";
@@ -56,6 +57,23 @@ fn assert_second_is_evicted(mut cache: Cache<LfuPolicy>) {
     );
 }
 
+fn policy_entry(key: &[u8], access_count: u32, seq_id: u128) -> Entry {
+    let key = Bytes::copy_from_slice(key);
+    let value = Bytes::new();
+    Entry {
+        accounted_size_bytes: entry_size(&key, &value),
+        key,
+        value,
+        cost: Cost { micro_usd: 0 },
+        class: None,
+        supplied_ms: None,
+        observed_fill_ms: None,
+        expires_at: None,
+        access_count,
+        seq_id,
+    }
+}
+
 #[test]
 fn lfu_evicts_the_less_frequent_key_even_when_it_was_accessed_last() {
     let mut cache = two_entries();
@@ -97,4 +115,19 @@ fn lfu_breaks_equal_frequency_by_last_access_not_insertion_order() {
     );
     assert!(cache.peek(FIRST).unwrap().seq_id > cache.peek(SECOND).unwrap().seq_id);
     assert_second_is_evicted(cache);
+}
+
+#[test]
+fn lfu_saturated_frequency_uses_sequence_then_key_order() {
+    let mut policy = LfuPolicy::new();
+    let later = policy_entry(b"later", u32::MAX, 2);
+    let higher_key = policy_entry(b"z", u32::MAX, 1);
+    let lower_key = policy_entry(b"a", u32::MAX, 1);
+    policy.upsert(&later);
+    policy.upsert(&higher_key);
+    policy.upsert(&lower_key);
+
+    assert_eq!(policy.evict(), Some(lower_key.key));
+    assert_eq!(policy.evict(), Some(higher_key.key));
+    assert_eq!(policy.evict(), Some(later.key));
 }
