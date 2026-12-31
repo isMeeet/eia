@@ -94,11 +94,27 @@ def write_summary(rows, path):
                       f'{med("rss_bytes")/1048576:.2f} |\n')
 
 
+def parse_positive_int_list(raw):
+    parts = [part.strip() for part in raw.split(',')]
+    if not parts or any(not part for part in parts):
+        raise argparse.ArgumentTypeError('expected a comma-separated list of positive integers')
+    values = []
+    for part in parts:
+        try:
+            value = int(part)
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(f'invalid positive integer {part!r}') from error
+        if value < 1:
+            raise argparse.ArgumentTypeError(f'clients and pipelines must be positive, got {value}')
+        values.append(value)
+    return values
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--rounds', type=int, default=5)
-    ap.add_argument('--clients', default='1,16,64')
-    ap.add_argument('--pipelines', default='1,16')
+    ap.add_argument('--clients', type=parse_positive_int_list, default='1,16,64')
+    ap.add_argument('--pipelines', type=parse_positive_int_list, default='1,16')
     ap.add_argument('--requests', type=int, default=5000)
     ap.add_argument('--requests-p16', type=int, default=200000,
                     help='timed requests for P=16; separate from --requests for P=1')
@@ -113,8 +129,6 @@ def main():
     args = ap.parse_args()
     if min(args.rounds, args.requests, args.requests_p16, args.keyspace, args.value_bytes, args.max_bytes) < 1 or args.warmup_requests < 0 or args.cooldown_s < 0:
         ap.error('invalid run settings')
-    if any(int(value) < 1 for field in (args.clients, args.pipelines) for value in field.split(',')):
-        ap.error('clients and pipelines must be positive')
     if not shutil.which('redis-benchmark'):
         raise SystemExit('redis-benchmark is required for RESP2 raw throughput')
     print('RESP2 load tool:', subprocess.run(['redis-benchmark', '--version'], capture_output=True,
@@ -149,8 +163,8 @@ def main():
         for round_number in range(1, args.rounds + 1):
             order = selected[(round_number - 1) % len(selected):] + selected[:(round_number - 1) % len(selected):]
             for operation in ('set', 'get'):
-                for clients in map(int, args.clients.split(',')):
-                    for pipeline in map(int, args.pipelines.split(',')):
+                for clients in args.clients:
+                    for pipeline in args.pipelines:
                         timed_requests = args.requests_p16 if pipeline == 16 else args.requests
                         for name, binary, policy in order:
                             with server(binary, policy, args.max_bytes) as (port, pid):
