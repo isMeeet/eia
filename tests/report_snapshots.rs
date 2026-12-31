@@ -100,6 +100,59 @@ fn topkeys_match_a_full_sort_at_every_limit() {
 }
 
 #[test]
+fn topkeys_keeps_distinct_binary_keys_separate_with_lossy_json_display() {
+    let mut state = ServerState::new(
+        StateConfig::default(),
+        LruPolicy::new(),
+        LeaseCoordinator::with_seed(0),
+    );
+    let now = Instant::now();
+    let first_key = Bytes::from_static(b"k-\xff");
+    let second_key = Bytes::from_static(b"k-\xfe");
+    state
+        .set(
+            first_key.clone(),
+            Bytes::from_static(b"v1"),
+            CostInput {
+                explicit_micro_usd: Some(500),
+                ..Default::default()
+            },
+            None,
+            now,
+        )
+        .unwrap();
+    state
+        .set(
+            second_key.clone(),
+            Bytes::from_static(b"v2"),
+            CostInput {
+                explicit_micro_usd: Some(300),
+                ..Default::default()
+            },
+            None,
+            now,
+        )
+        .unwrap();
+
+    assert_eq!(
+        state.get(first_key.as_ref(), now).unwrap().as_deref(),
+        Some(b"v1".as_slice())
+    );
+    assert_eq!(
+        state.get(second_key.as_ref(), now).unwrap().as_deref(),
+        Some(b"v2".as_slice())
+    );
+
+    let reply = report(&mut state, &["COST.STATS", "TOPKEYS", "10"]);
+    let rows: Vec<Value> = serde_json::from_str(&text(reply)).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["key"], "k-\u{fffd}");
+    assert_eq!(rows[0]["cost_micro_usd"], 500);
+    assert_eq!(rows[1]["key"], "k-\u{fffd}");
+    assert_eq!(rows[1]["cost_micro_usd"], 300);
+}
+
+#[test]
 fn a_report_keeps_its_values_when_the_state_changes_before_formatting() {
     let mut state = state();
     for words in [
