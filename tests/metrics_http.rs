@@ -58,6 +58,29 @@ async fn metrics_rejects_malformed_requests_before_routing() {
     )
     .await;
     assert_status(b"GET /other HTTP/1.0\r\n\r\n", 404).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(metrics::run(listener, state()));
+    for (request, expected) in [
+        (
+            &b"HEAD /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n"[..],
+            "HTTP/1.1 404",
+        ),
+        (
+            &b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n"[..],
+            "HTTP/1.1 200",
+        ),
+    ] {
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_all(request).await.unwrap();
+        let mut status = [0; 12];
+        tokio::time::timeout(Duration::from_secs(3), client.read_exact(&mut status))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::str::from_utf8(&status).unwrap(), expected);
+    }
+    task.abort();
 }
 
 #[tokio::test]
