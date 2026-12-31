@@ -95,6 +95,26 @@ class TraceAdapterTest(unittest.TestCase):
             result = convert(compressed, output, 10, 'wikimedia-2019-text')
             self.assertEqual(result['kept_gets'], 7)
 
+    def test_wikimedia_rejects_nonfinite_and_negative_ttfb_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'nonfinite.tsv'
+            output = Path(directory) / 'converted.csv'
+            source.write_text(
+                '0.0\tbad-nan\t32\tNaN\n'
+                '1.0\tbad-inf\t32\tInfinity\n'
+                '2.0\tbad-neg\t32\t-0.1\n'
+                '3.0\tvalid\t64\t0.0000025\n',
+                encoding='utf-8',
+            )
+            result = convert(source, output, 10, 'wikimedia-2019-text', True)
+            self.assertEqual(result['kept_gets'], 1)
+            self.assertEqual(result['skipped_malformed_or_nonpositive'], 3)
+            self.assertEqual(result['unique_keys'], 1)
+            self.assertEqual(output.read_text(encoding='utf-8').splitlines(), [
+                'timestamp_ms,key,value_bytes,cost_micro_usd_optional,ttl_s_optional',
+                '3000,valid,64,3,',
+            ])
+
 
 if __name__ == '__main__':
     unittest.main()
