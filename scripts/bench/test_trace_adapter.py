@@ -22,6 +22,28 @@ class TraceAdapterTest(unittest.TestCase):
             self.assertEqual(result['observed_working_set_bytes'], 128 + 64 + 5 * 2 + 64 * 2)
             self.assertIn('0,key-a,128,,', output.read_text())
 
+    def test_max_ops_limits_output_and_working_set(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.csv'
+            output = Path(directory) / 'converted.csv'
+            source.write_text(
+                '0,key-a,5,128,1,get,0\n'
+                '1,key-b,5,64,1,get,0\n'
+                '2,key-c,5,256,1,get,0\n'
+            )
+            result = convert(source, output, max_ops=2)
+            self.assertEqual(output.read_text().splitlines(), [
+                'timestamp_ms,key,value_bytes,cost_micro_usd_optional,ttl_s_optional',
+                '0,key-a,128,,',
+                '1000,key-b,64,,',
+            ])
+            self.assertEqual(result['kept_gets'], 2)
+            self.assertEqual(result['scanned'], 3)  # Includes the lookahead row.
+            self.assertEqual(result['skipped_other_ops'], 0)
+            self.assertEqual(result['skipped_malformed_or_nonpositive'], 0)
+            self.assertEqual(result['unique_keys'], 2)
+            self.assertEqual(result['observed_working_set_bytes'], 128 + 64 + 5 * 2 + 64 * 2)
+
     def test_quoted_comma_key_is_encoded_for_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source.csv'
