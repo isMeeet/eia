@@ -24,13 +24,28 @@ def convert(source, destination, max_ops=500_000, trace_format='twitter-csv',
         raise ValueError(f'unsupported trace format: {trace_format}')
     if ttfb_proxy and trace_format != 'wikimedia-2019-text':
         raise ValueError('TTFB proxy requires wikimedia-2019-text')
+    # A decoder can report corruption after yielding rows. Only publish the
+    # CSV once the stream has closed and any decompressor has exited cleanly.
+    destination = Path(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        pending = Path(directory) / 'trace.csv'
+        result = _write_trace(source, pending, max_ops, trace_format, ttfb_proxy)
+        pending.replace(destination)
+        return result
+
+
+def _write_trace(source, destination, max_ops, trace_format, ttfb_proxy):
     compressed = str(source).endswith('.zst')
     proc = None
     if compressed:
         if not shutil.which('zstd'):
             raise RuntimeError('zstd is required for .zst traces')
-        proc = subprocess.Popen(['zstd', '-dc', str(source)], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
+        # zstd can write diagnostics while we are still reading stdout.
+        # A second pipe could fill up before wait() and stall conversion.
+        errors = destination.with_suffix('.stderr')
+        with errors.open('wb') as stderr:
+            proc = subprocess.Popen(['zstd', '-dc', str(source)], stdout=subprocess.PIPE,
+                                    stderr=stderr, text=True)
         stream = proc.stdout
     elif str(source).endswith('.gz'):
         stream = gzip.open(source, 'rt', newline='')
@@ -106,10 +121,11 @@ def convert(source, destination, max_ops=500_000, trace_format='twitter-csv',
         if proc:
             if truncated and proc.poll() is None:
                 proc.terminate()
-            proc.wait()
-            if proc.returncode and not truncated:
-                raise RuntimeError(f'zstd failed: {proc.stderr.read()[-500:]}')
-            proc.stderr.close()
+            if proc.wait() and not truncated:
+                with errors.open('rb') as stderr:
+                    stderr.seek(max(0, errors.stat().st_size - 500))
+                    detail = stderr.read().decode(errors='replace').strip()
+                raise RuntimeError(f'zstd failed: {detail or proc.returncode}')
     return {'source': str(source), 'kind': trace_format,
             'kept_gets': kept, 'skipped_other_ops': skipped, 'scanned': scanned,
             'skipped_malformed_or_nonpositive': malformed,
