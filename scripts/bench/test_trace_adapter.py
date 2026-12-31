@@ -1,9 +1,14 @@
+from contextlib import redirect_stdout
 import gzip
+import io
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from trace_adapter import convert
+from trace_adapter import convert, main
 
 
 class TraceAdapterTest(unittest.TestCase):
@@ -25,6 +30,46 @@ class TraceAdapterTest(unittest.TestCase):
             result = convert(source, output, 10)
             self.assertEqual(result['kept_gets'], 1)
             self.assertIn('name%2Cpart', output.read_text())
+
+    def assert_conversion_fails(self, source, output, error, message):
+        stats = output.with_suffix('.json')
+        stdout = io.StringIO()
+        args = ['trace_adapter.py', str(source), str(output), '--stats-json', str(stats)]
+        with patch('sys.argv', args), redirect_stdout(stdout):
+            with self.assertRaisesRegex(error, message):
+                main()
+        self.assertEqual(stdout.getvalue(), '')
+        self.assertFalse(stats.exists())
+
+    def test_truncated_gzip_preserves_previous_conversion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'trace.csv.gz'
+            source.write_bytes(gzip.compress(b'0,key,3,64,1,get,0\n' * 1000)[:-4])
+            output = Path(directory) / 'converted.csv'
+            output.write_text('previous conversion\n')
+            self.assert_conversion_fails(source, output, EOFError, 'end-of-stream')
+            self.assertEqual(output.read_text(), 'previous conversion\n')
+            self.assertEqual(set(Path(directory).iterdir()), {source, output})
+
+    def test_zstd_failure_after_a_valid_row_publishes_nothing(self):
+        # Exercise the subprocess output and exit status even without zstd installed.
+        popen = subprocess.Popen
+
+        def failed_zstd(command, **kwargs):
+            self.assertEqual(command, ['zstd', '-dc', str(source)])
+            script = ("import sys; print('0,key,3,64,1,get,0'); "
+                      "sys.exit('incomplete frame')")
+            return popen([sys.executable, '-c', script], **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'trace.csv.zst'
+            output = Path(directory) / 'converted.csv'
+            with patch('trace_adapter.shutil.which', return_value='zstd'), \
+                    patch('trace_adapter.subprocess.Popen', side_effect=failed_zstd):
+                self.assert_conversion_fails(source, output, RuntimeError,
+                                             'zstd failed: .*incomplete frame')
+            self.assertFalse(output.exists())
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_wikimedia_header_bad_rows_and_ttfb_integer_proxy(self):
         with tempfile.TemporaryDirectory() as directory:
