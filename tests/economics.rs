@@ -338,6 +338,24 @@ fn stats_json_keeps_exact_integers_and_zero_denominators() {
 }
 
 #[test]
+fn stats_json_formats_i128_min_savings_without_panic_or_sign_loss() {
+    use eia::economics::{CostStats, stats::current_json};
+    let stats = CostStats {
+        eviction_savings_micro_usd: i128::MIN,
+        ..Default::default()
+    };
+    let json = current_json(&stats, "LRU");
+    assert_eq!(
+        json["eviction_savings_micro_usd"].to_string(),
+        i128::MIN.to_string()
+    );
+    assert_eq!(
+        json["eviction_savings_usd"],
+        "-170141183460469231731687303715884.105728"
+    );
+}
+
+#[test]
 fn auto_cost_conversion_and_stampede_are_separate_from_eviction_savings() {
     use eia::engine::{CacheConfig, GdsfPolicy};
     use eia::lease::LeaseCoordinator;
