@@ -1,6 +1,6 @@
 use eia::engine::LruPolicy;
 use eia::lease::LeaseCoordinator;
-use eia::protocol::{Frame, MAX_BULK_LEN, ParseError, encode, parse_frame};
+use eia::protocol::{Frame, MAX_ARRAY_COUNT, MAX_BULK_LEN, ParseError, encode, parse_frame};
 use eia::server::handle_connection;
 use eia::state::{ServerState, StateConfig};
 use std::sync::{Arc, Mutex};
@@ -49,6 +49,22 @@ fn split_crlf_at_the_line_limit_is_still_incomplete() {
     assert_eq!((body.len(), used), (MAX_BULK_LEN, line.len()));
     line[MAX_BULK_LEN + 1] = b'x';
     assert_eq!(parse_frame(&line), Err(ParseError::TooLarge));
+}
+
+#[test]
+fn array_count_is_accepted_at_the_limit_and_rejected_above_it() {
+    assert_eq!(MAX_ARRAY_COUNT, 1_024);
+    let wire = format!("*1024\r\n{}", ":1\r\n".repeat(1_024));
+    let expected = Frame::Array(vec![Frame::Integer(1); 1_024]);
+    assert_eq!(
+        parse_frame(wire.as_bytes()),
+        Ok(Some((expected, wire.len())))
+    );
+
+    // The header alone is enough to refuse the array, before any element is read.
+    assert_eq!(parse_frame(b"*1025\r\n"), Err(ParseError::TooLarge));
+    let wire = format!("*1025\r\n{}", ":1\r\n".repeat(1_025));
+    assert_eq!(parse_frame(wire.as_bytes()), Err(ParseError::TooLarge));
 }
 
 fn state(seed: u64) -> ServerState<LruPolicy> {
